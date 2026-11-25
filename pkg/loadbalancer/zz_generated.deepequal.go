@@ -420,6 +420,12 @@ func (in *UserConfig) DeepEqual(other *UserConfig) bool {
 	if in.EnableWildcardEntries != other.EnableWildcardEntries {
 		return false
 	}
+	if in.VIPEchoReply != other.VIPEchoReply {
+		return false
+	}
+	if in.VIPUnmatchedResponse != other.VIPUnmatchedResponse {
+		return false
+	}
 
 	return true
 }

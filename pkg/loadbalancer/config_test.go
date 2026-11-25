@@ -185,3 +185,77 @@ func TestNewConfig_NodePortNATRangeExt(t *testing.T) {
 		})
 	}
 }
+
+func TestNewConfig_VIPUnmatchedResponse(t *testing.T) {
+	tests := []struct {
+		name          string
+		wildcards     bool
+		echoReply     bool
+		response      string
+		wantErr       bool
+		wantEcho      bool
+		wantReject    bool
+		wantNormValue string
+	}{
+		{
+			name:          "defaults",
+			wildcards:     true,
+			response:      VIPUnmatchedResponseDrop,
+			wantNormValue: VIPUnmatchedResponseDrop,
+		},
+		{
+			name:          "empty defaults to drop",
+			wildcards:     true,
+			response:      "",
+			wantNormValue: VIPUnmatchedResponseDrop,
+		},
+		{
+			name:          "reject and echo reply",
+			wildcards:     true,
+			echoReply:     true,
+			response:      VIPUnmatchedResponseReject,
+			wantEcho:      true,
+			wantReject:    true,
+			wantNormValue: VIPUnmatchedResponseReject,
+		},
+		{
+			name:          "no effect without wildcard entries",
+			wildcards:     false,
+			echoReply:     true,
+			response:      VIPUnmatchedResponseReject,
+			wantNormValue: VIPUnmatchedResponseReject,
+		},
+		{
+			name:      "invalid value",
+			wildcards: true,
+			response:  "none",
+			wantErr:   true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ucfg := DefaultUserConfig
+			ucfg.EnableWildcardEntries = tt.wildcards
+			ucfg.VIPEchoReply = tt.echoReply
+			ucfg.VIPUnmatchedResponse = tt.response
+			cfg, err := NewConfig(hivetest.Logger(t), ucfg, &option.DaemonConfig{}, kpr.KPRConfig{})
+
+			if tt.wantErr {
+				assert.Error(t, err)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tt.wantNormValue, cfg.VIPUnmatchedResponse)
+			assert.Equal(t, tt.wantEcho, cfg.VIPEchoReplyEnabled())
+			assert.Equal(t, tt.wantReject, cfg.VIPUnmatchedRejectEnabled())
+		})
+	}
+}
+
+func TestDefaultUserConfig_VIPResponses(t *testing.T) {
+	// Off by default: unmatched VIP traffic keeps being dropped, echo
+	// requests keep being passed to the stack.
+	assert.False(t, DefaultUserConfig.VIPEchoReply)
+	assert.Equal(t, VIPUnmatchedResponseDrop, DefaultUserConfig.VIPUnmatchedResponse)
+}

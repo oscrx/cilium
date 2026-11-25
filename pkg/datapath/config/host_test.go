@@ -12,6 +12,7 @@ import (
 	"github.com/vishvananda/netlink"
 
 	"github.com/cilium/cilium/pkg/datapath/types"
+	"github.com/cilium/cilium/pkg/loadbalancer"
 	"github.com/cilium/cilium/pkg/option"
 	"github.com/cilium/cilium/pkg/testutils"
 )
@@ -140,4 +141,53 @@ func TestNetdevStrictEgressEncryptionCIDRHostBits(t *testing.T) {
 	cfg, ok := Netdev(&ep, lnc, link, netip.Addr{}, netip.Addr{}).(*BPFHost)
 	require.True(t, ok)
 	assert.Equal(t, [4]byte{192, 0, 2, 0}, cfg.StrictEgressEncryption.IPv4Net.Addr)
+}
+
+func TestNetdevLBVIPResponses(t *testing.T) {
+	ep := testutils.NewTestEndpoint(t)
+	link := &netlink.Dummy{LinkAttrs: netlink.LinkAttrs{Index: 1}}
+
+	for _, tt := range []struct {
+		name       string
+		wildcards  bool
+		echoReply  bool
+		response   string
+		wantEcho   bool
+		wantReject bool
+	}{
+		{
+			name:      "defaults",
+			wildcards: true,
+			response:  loadbalancer.VIPUnmatchedResponseDrop,
+		},
+		{
+			name:       "echo reply and reject",
+			wildcards:  true,
+			echoReply:  true,
+			response:   loadbalancer.VIPUnmatchedResponseReject,
+			wantEcho:   true,
+			wantReject: true,
+		},
+		{
+			name:      "wildcard entries disabled",
+			echoReply: true,
+			response:  loadbalancer.VIPUnmatchedResponseReject,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			lnc := &Config{NodeIPv4: netip.MustParseAddr("192.0.2.1")}
+			lnc.LBConfig.EnableWildcardEntries = tt.wildcards
+			lnc.LBConfig.VIPEchoReply = tt.echoReply
+			lnc.LBConfig.VIPUnmatchedResponse = tt.response
+
+			cfg, ok := Netdev(&ep, lnc, link, netip.Addr{}, netip.Addr{}).(*BPFHost)
+			require.True(t, ok)
+			assert.Equal(t, tt.wantEcho, cfg.EnableLBVipEchoReply)
+			assert.Equal(t, tt.wantReject, cfg.EnableLBVipUnmatchedReject)
+
+			xdp, ok := XDP(lnc, link).(*BPFXDP)
+			require.True(t, ok)
+			assert.Equal(t, tt.wantReject, xdp.EnableLBVipUnmatchedReject)
+		})
+	}
 }

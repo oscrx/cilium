@@ -3243,7 +3243,7 @@
    * - :spelling:ignore:`loadBalancer`
      - Configure service load balancing
      - object
-     - ``{"acceleration":"disabled","l7":{"algorithm":"round_robin","backend":"disabled","ports":[]},"serviceTopology":false}``
+     - ``{"acceleration":"disabled","l7":{"algorithm":"round_robin","backend":"disabled","ports":[]},"serviceTopology":false,"vipEchoReply":false,"vipUnmatchedResponse":"drop"}``
    * - :spelling:ignore:`loadBalancer.acceleration`
      - acceleration is the option to accelerate service handling via XDP Applicable values can be: disabled (do not use XDP), native (XDP BPF program is run directly out of the networking driver's early receive path), or best-effort (use native mode XDP acceleration on devices that support it).
      - string
@@ -3268,6 +3268,14 @@
      - serviceTopology enables K8s Topology Aware Hints -based service endpoints filtering
      - bool
      - ``false``
+   * - :spelling:ignore:`loadBalancer.vipEchoReply`
+     - vipEchoReply makes the datapath answer ICMP/ICMPv6 echo requests from outside the cluster to LoadBalancer IPs managed by Cilium (LB-IPAM, BGP control plane, L2 announcements), instead of passing them to the node's network stack, which may route them back out and cause a routing loop.
+     - bool
+     - ``false``
+   * - :spelling:ignore:`loadBalancer.vipUnmatchedResponse`
+     - vipUnmatchedResponse selects how the datapath handles traffic to a LoadBalancer IP managed by Cilium that matches no service port or protocol: drop (silently drop) or reject (reply with ICMP destination unreachable).
+     - string
+     - ``"drop"``
    * - :spelling:ignore:`localRedirectPolicies.addressMatcherCIDRs`
      - Limit the allowed addresses in Address Matcher rule of Local Redirect Policies to the given CIDRs. @schema@ type: [null, array] @schema@
      - string

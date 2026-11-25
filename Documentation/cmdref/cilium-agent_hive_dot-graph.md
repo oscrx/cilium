@@ -41,6 +41,8 @@ cilium-agent hive dot-graph [flags]
       --bpf-lb-mode-annotation[=true|false]                       Enable service-level annotation for configuring BPF load balancing mode
       --bpf-lb-sock[=true|false]                                  Enable socket-based LB for E/W traffic
       --bpf-lb-source-range-all-types[=true|false]                Propagate loadbalancerSourceRanges to all corresponding service types
+      --bpf-lb-vip-echo-reply[=true|false]                        Reply to ICMP/ICMPv6 echo requests for LoadBalancer VIPs managed by Cilium instead of passing them to the stack
+      --bpf-lb-vip-unmatched-response string                      Response to traffic for a LoadBalancer VIP managed by Cilium that matches no service port: 'drop' or 'reject' (default "drop")
       --bpf-node-map-max uint32                                   Sets size of node bpf map which will be the max number of unique Node IPs in the cluster (default 16384)
       --bpf-policy-map-max int                                    Maximum number of entries in endpoint policy map (per endpoint) (default 16384)
       --bpf-policy-map-pressure-metrics-threshold float           Sets threshold for emitting pressure metrics of policy maps (default 0.1)

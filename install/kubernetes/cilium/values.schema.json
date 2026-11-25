@@ -4935,6 +4935,12 @@
         },
         "serviceTopology": {
           "type": "boolean"
+        },
+        "vipEchoReply": {
+          "type": "boolean"
+        },
+        "vipUnmatchedResponse": {
+          "type": "string"
         }
       },
       "type": "object"

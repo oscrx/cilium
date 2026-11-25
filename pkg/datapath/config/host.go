@@ -174,6 +174,8 @@ func Netdev(ep endpoint.Config, lnc *Config, link netlink.Link, masq4, masq6 net
 	cfg.EnableServiceNoBackendResponse = option.Config.ServiceNoBackendResponseEnabled()
 	cfg.EnableExtendedIPProtocols = option.Config.EnableExtendedIPProtocols
 	cfg.HostEPID = uint16(lnc.HostEndpointID)
+	cfg.EnableLBVipEchoReply = lnc.LBConfig.VIPEchoReplyEnabled()
+	cfg.EnableLBVipUnmatchedReject = lnc.LBConfig.VIPUnmatchedRejectEnabled()
 	cfg.EnableNoServiceEndpointsRoutable = lnc.SvcRouteConfig.EnableNoServiceEndpointsRoutable
 	cfg.EnableNetkit = lnc.DatapathIsNetkit
 	cfg.EnableNAT46X64 = option.Config.NodePortNat46X64 && lnc.KPRConfig.KubeProxyReplacement

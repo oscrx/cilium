@@ -97,6 +97,20 @@ const (
 	// EnableWildcardEntries controls whether the load balancer datapath should
 	// program wildcard service entries into the BPF datapath.
 	EnableWildcardEntries = "bpf-lb-enable-wildcard-entries"
+
+	// VIPEchoReplyName is the flag name for the VIPEchoReply option.
+	VIPEchoReplyName = "bpf-lb-vip-echo-reply"
+
+	// VIPUnmatchedResponseName is the flag name for the VIPUnmatchedResponse option.
+	VIPUnmatchedResponseName = "bpf-lb-vip-unmatched-response"
+
+	// VIPUnmatchedResponseDrop drops traffic to a load-balancer VIP that matches
+	// no service frontend.
+	VIPUnmatchedResponseDrop = "drop"
+
+	// VIPUnmatchedResponseReject answers traffic to a load-balancer VIP that
+	// matches no service frontend with an ICMP destination (port) unreachable.
+	VIPUnmatchedResponseReject = "reject"
 )
 
 // Configuration option defaults
@@ -252,6 +266,17 @@ type UserConfig struct {
 	// EnableWildcardEntries controls whether the load balancer datapath should
 	// program wildcard service entries into the BPF datapath.
 	EnableWildcardEntries bool `mapstructure:"bpf-lb-enable-wildcard-entries"`
+
+	// VIPEchoReply makes the datapath answer ICMP and ICMPv6 echo requests
+	// from the network to load-balancer VIPs that have a wildcard entry (see
+	// EnableWildcardEntries), instead of passing them to the stack, which
+	// routes them back out and causes a routing loop.
+	VIPEchoReply bool `mapstructure:"bpf-lb-vip-echo-reply"`
+
+	// VIPUnmatchedResponse selects how the datapath handles traffic to a
+	// load-balancer VIP with a wildcard entry that matches no service
+	// frontend (protocol and port): "drop" or "reject".
+	VIPUnmatchedResponse string `mapstructure:"bpf-lb-vip-unmatched-response"`
 }
 
 // ConfigCell provides the [Config] and [ExternalConfig] configurations.
@@ -389,6 +414,12 @@ func (def UserConfig) Flags(flags *pflag.FlagSet) {
 
 	flags.Bool(EnableWildcardEntries, def.EnableWildcardEntries, "Enable service load balancer wildcard entries.")
 	flags.MarkHidden(EnableWildcardEntries)
+
+	flags.Bool(VIPEchoReplyName, def.VIPEchoReply,
+		"Reply to ICMP/ICMPv6 echo requests for LoadBalancer VIPs managed by Cilium instead of passing them to the stack")
+
+	flags.String(VIPUnmatchedResponseName, def.VIPUnmatchedResponse,
+		"Response to traffic for a LoadBalancer VIP managed by Cilium that matches no service port: 'drop' or 'reject'")
 }
 
 // parsePortRange parses a "min,max" port range.
@@ -531,7 +562,37 @@ func NewConfig(log *slog.Logger, userConfig UserConfig, dcfg *option.DaemonConfi
 		return Config{}, fmt.Errorf("Invalid value for --%s: %s", LoadBalancerDSRDispatchName, cfg.DSRDispatch)
 	}
 
+	switch cfg.VIPUnmatchedResponse {
+	case VIPUnmatchedResponseDrop, VIPUnmatchedResponseReject:
+	case "":
+		cfg.VIPUnmatchedResponse = VIPUnmatchedResponseDrop
+	default:
+		return Config{}, fmt.Errorf("Invalid value for --%s: %s (must be '%s' or '%s')",
+			VIPUnmatchedResponseName, cfg.VIPUnmatchedResponse,
+			VIPUnmatchedResponseDrop, VIPUnmatchedResponseReject)
+	}
+
+	// Both options act on the wildcard service entries, so they have no effect
+	// without them.
+	if !cfg.EnableWildcardEntries &&
+		(cfg.VIPEchoReply || cfg.VIPUnmatchedResponse != VIPUnmatchedResponseDrop) {
+		log.Warn("Load-balancer VIP response options have no effect without wildcard entries",
+			logfields.Flag, EnableWildcardEntries)
+	}
+
 	return
+}
+
+// VIPEchoReplyEnabled returns true if the datapath should reply to ICMP echo
+// requests for load-balancer VIPs that have a wildcard entry.
+func (c *Config) VIPEchoReplyEnabled() bool {
+	return c.EnableWildcardEntries && c.VIPEchoReply
+}
+
+// VIPUnmatchedRejectEnabled returns true if the datapath should reject rather
+// than drop traffic for load-balancer VIPs that matches no service frontend.
+func (c *Config) VIPUnmatchedRejectEnabled() bool {
+	return c.EnableWildcardEntries && c.VIPUnmatchedResponse == VIPUnmatchedResponseReject
 }
 
 var DefaultUserConfig = UserConfig{
@@ -575,6 +636,9 @@ var DefaultUserConfig = UserConfig{
 
 	// Enable service wildcard entries by default.
 	EnableWildcardEntries: true,
+
+	VIPEchoReply:         false,
+	VIPUnmatchedResponse: VIPUnmatchedResponseDrop,
 }
 
 var DefaultConfig = Config{

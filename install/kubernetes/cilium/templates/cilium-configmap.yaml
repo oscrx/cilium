@@ -963,6 +963,12 @@ data:
 {{- if hasKey .Values.loadBalancer "serviceTopology" }}
   enable-service-topology: {{ .Values.loadBalancer.serviceTopology | quote }}
 {{- end }}
+{{- if hasKey .Values.loadBalancer "vipEchoReply" }}
+  bpf-lb-vip-echo-reply: {{ .Values.loadBalancer.vipEchoReply | quote }}
+{{- end }}
+{{- if hasKey .Values.loadBalancer "vipUnmatchedResponse" }}
+  bpf-lb-vip-unmatched-response: {{ .Values.loadBalancer.vipUnmatchedResponse | quote }}
+{{- end }}
 {{- if hasKey .Values.loadBalancer "reflectorWaitTime" }}
   lb-reflector-wait-time: {{ .Values.loadBalancer.reflectorWaitTime | quote }}
 {{- end }}

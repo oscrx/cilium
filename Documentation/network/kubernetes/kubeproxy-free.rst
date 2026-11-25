@@ -1894,6 +1894,33 @@ originating from this set, this can be changed into ``service.cilium.io/src-rang
     loadBalancerSourceRanges:
     - 192.168.1.0/24
 
+Traffic to LoadBalancer IPs That Matches No Service
+***************************************************
+
+A ``LoadBalancer`` IP that Cilium allocates and announces (LB-IPAM together with the
+BGP control plane or L2 announcements) is not assigned to any device on the nodes.
+Cilium therefore installs a wildcard entry for each such IP, and the kube-proxy
+replacement drops TCP, UDP and SCTP traffic to a port or protocol that no service
+uses. Without this, the node's network stack would route the packet back to the
+network, which typically sends it back to the node until its TTL runs out.
+
+ICMP echo requests (``ping``) to such an IP are passed to the stack by default and
+can loop in the same way. To answer them directly from the datapath, set:
+
+.. code-block:: shell-session
+
+    --set loadBalancer.vipEchoReply=true
+
+To reply to traffic for unknown ports with an ICMP destination unreachable message
+instead of dropping it silently, set:
+
+.. code-block:: shell-session
+
+    --set loadBalancer.vipUnmatchedResponse=reject
+
+Both settings only affect ``LoadBalancer`` IPs managed by Cilium, never node IPs,
+``NodePort`` or ``HostPort`` services.
+
 Service Proxy Name Configuration
 ********************************
 

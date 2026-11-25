@@ -61,6 +61,8 @@ cilium-agent [flags]
       --bpf-lb-sock[=true|false]                                             Enable socket-based LB for E/W traffic
       --bpf-lb-sock-hostns-only[=true|false]                                 Skip socket LB for services when inside a pod namespace, in favor of service LB at the pod interface. Socket LB is still used when in the host namespace. Required by service mesh (e.g., Istio, Linkerd).
       --bpf-lb-source-range-all-types[=true|false]                           Propagate loadbalancerSourceRanges to all corresponding service types
+      --bpf-lb-vip-echo-reply[=true|false]                                   Reply to ICMP/ICMPv6 echo requests for LoadBalancer VIPs managed by Cilium instead of passing them to the stack
+      --bpf-lb-vip-unmatched-response string                                 Response to traffic for a LoadBalancer VIP managed by Cilium that matches no service port: 'drop' or 'reject' (default "drop")
       --bpf-map-dynamic-size-ratio float                                     Ratio (0.0-1.0] of total system memory to use for dynamic sizing of CT, NAT and policy BPF maps (default 0.0025)
       --bpf-nat-global-max int                                               Maximum number of entries for the global BPF NAT table (default 524288)
       --bpf-neigh-global-max int                                             Maximum number of entries for the global BPF neighbor table (default 524288)

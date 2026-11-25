@@ -2852,6 +2852,15 @@ loadBalancer:
   # -- serviceTopology enables K8s Topology Aware Hints -based service
   # endpoints filtering
   serviceTopology: false
+  # -- vipEchoReply makes the datapath answer ICMP/ICMPv6 echo requests from
+  # outside the cluster to LoadBalancer IPs managed by Cilium (LB-IPAM, BGP
+  # control plane, L2 announcements), instead of passing them to the node's
+  # network stack, which may route them back out and cause a routing loop.
+  vipEchoReply: false
+  # -- vipUnmatchedResponse selects how the datapath handles traffic to a
+  # LoadBalancer IP managed by Cilium that matches no service port or protocol:
+  # drop (silently drop) or reject (reply with ICMP destination unreachable).
+  vipUnmatchedResponse: drop
   # -- reflectorWaitTime is the maximum amount of time the K8s reflector waits
   # to fill its events buffer. A higher wait time will reduce processing of
   # transient states and increases throughput as it gives bigger batches
