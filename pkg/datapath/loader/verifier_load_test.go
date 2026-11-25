@@ -129,6 +129,8 @@ func baseHostPermutations() *loadPermutationBuilder {
 			t.EnableL2Announcements = true
 			t.EnableVTEP = true
 			t.EnableServiceNoBackendResponse = true
+			t.EnableLBVipEchoReply = true
+			t.EnableLBVipUnmatchedReject = true
 			t.EnableNAT46X64 = true
 			t.EnableNAT46X64Gateway = true
 			t.EnablePolicyVerdictNotification = true
@@ -268,6 +270,7 @@ func baseXDPPermutations() *loadPermutationBuilder {
 			t.EnableNAT46X64 = true
 			t.EnableNAT46X64Gateway = true
 			t.EnableServiceNoBackendResponse = true
+			t.EnableLBVipUnmatchedReject = true
 		}),
 		Increment(func(t *config.BPFXDP, v bool) { t.EnableXDPPrefilter = v }),
 		Increment(func(t *config.BPFXDP, v bool) { setDebugOptions(&t.Node, v) }),

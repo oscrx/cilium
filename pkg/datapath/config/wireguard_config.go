@@ -20,6 +20,11 @@ type BPFWireguard struct {
 	EnableIPv4Fragments bool `config:"enable_ipv4_fragments"`
 	// Enable IPv6 fragments tracking.
 	EnableIPv6Fragments bool `config:"enable_ipv6_fragments"`
+	// Reply to ICMP echo requests for service VIPs with a wildcard entry.
+	EnableLBVipEchoReply bool `config:"enable_lb_vip_echo_reply"`
+	// Reject instead of drop traffic to a wildcard service VIP that matches no
+	// service.
+	EnableLBVipUnmatchedReject bool `config:"enable_lb_vip_unmatched_reject"`
 	// Enable NAT46/NAT64 translation for NodePort services.
 	EnableNAT46X64 bool `config:"enable_nat_46x64"`
 	// Enable NAT46/NAT64 gateway for NodePort services.
@@ -64,7 +69,7 @@ type BPFWireguard struct {
 
 func NewBPFWireguard(node Node) *BPFWireguard {
 	return &BPFWireguard{0x0, false, false, false, false, false, false, false, false, false,
-		false, false, 0x0, false, 0x0,
+		false, false, false, false, 0x0, false, 0x0,
 		cast[types.MACAddr]([]byte{0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0}),
 		cast[types.V4Addr]([]byte{0x0, 0x0, 0x0, 0x0}),
 		cast[types.V6Addr]([]byte{0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0}),

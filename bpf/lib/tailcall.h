@@ -70,7 +70,9 @@
 #define CILIUM_CALL_IPV4_POLICY_DENIED			48
 #define CILIUM_CALL_IPV6_POLICY_DENIED			49
 #define CILIUM_CALL_CIL_TO_NETDEV_CONT			50
-#define CILIUM_CALL_SIZE				51
+#define CILIUM_CALL_IPV4_LB_VIP_ECHO_REPLY		51
+#define CILIUM_CALL_IPV6_LB_VIP_ECHO_REPLY		52
+#define CILIUM_CALL_SIZE				53
 
 /* Private per-EP map for internal tail calls. Its bpffs pin is replaced every
  * time the BPF object is loaded. An existing pinned map is never reused.

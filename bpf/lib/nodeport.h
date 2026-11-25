@@ -35,6 +35,10 @@
 DECLARE_CONFIG(bool, enable_no_service_endpoints_routable,
 	       "Enable routes when service has 0 endpoints")
 DECLARE_CONFIG(__u16, device_mtu, "MTU of the device the bpf program is attached to")
+DECLARE_CONFIG(bool, enable_lb_vip_echo_reply,
+	       "Reply to ICMP echo requests for service VIPs with a wildcard entry")
+DECLARE_CONFIG(bool, enable_lb_vip_unmatched_reject,
+	       "Reject instead of drop traffic to a wildcard service VIP that matches no service")
 
 #ifdef IS_BPF_XDP
 DECLARE_CONFIG(union v4addr, ipv4_rss_prefix,
@@ -1388,6 +1392,93 @@ drop_err:
 }
 #endif /* !SKIP_NODEPORT_PROGS */
 
+/* Turn an ICMPv6 echo request to a service VIP into an echo reply from that
+ * VIP, in place. The caller has checked that the packet is a non-fragmented
+ * echo request without extension headers. Swapping source and destination
+ * does not change the pseudo-header sum, so only the type change needs a
+ * checksum update.
+ */
+static __always_inline int lb6_vip_echo_reply(struct __ctx_buff *ctx)
+{
+	const int csum_off = ETH_HLEN + ICMP6_CSUM_OFFSET;
+	void *data, *data_end;
+	struct icmp6hdr *icmp;
+	struct ipv6hdr *ip6;
+	union v6addr tmp;
+	__be16 from, to;
+
+	if (!revalidate_data(ctx, &data, &data_end, &ip6))
+		return DROP_INVALID;
+
+	icmp = (void *)ip6 + sizeof(*ip6);
+	if ((void *)icmp + sizeof(*icmp) > data_end)
+		return DROP_INVALID;
+
+	if (ip6->nexthdr != IPPROTO_ICMPV6 ||
+	    icmp->icmp6_type != ICMPV6_ECHO_REQUEST)
+		return DROP_INVALID;
+
+	ipv6_addr_copy(&tmp, (union v6addr *)&ip6->saddr);
+	ipv6_addr_copy((union v6addr *)&ip6->saddr, (union v6addr *)&ip6->daddr);
+	ipv6_addr_copy((union v6addr *)&ip6->daddr, &tmp);
+	ip6->hop_limit = IPDEFTTL;
+
+	from = *(__be16 *)icmp;
+	icmp->icmp6_type = ICMPV6_ECHO_REPLY;
+	to = *(__be16 *)icmp;
+
+	if (!THIS_IS_L3_DEV) {
+		if (data + sizeof(struct ethhdr) > data_end)
+			return DROP_INVALID;
+		eth_flip_addrs((struct ethhdr *)data);
+	}
+
+	if (l4_csum_replace(ctx, csum_off, from, to, sizeof(to)) < 0)
+		return DROP_CSUM_L4;
+
+	cilium_dbg_capture(ctx, DBG_CAPTURE_DELIVERY, ctx_get_ifindex(ctx));
+	return redirect_self(ctx);
+}
+
+#ifndef SKIP_NODEPORT_PROGS
+__declare_tail(CILIUM_CALL_IPV6_LB_VIP_ECHO_REPLY)
+int tail_lb_vip_echo_reply_ipv6(struct __ctx_buff *ctx)
+{
+	__u32 src_sec_identity = ctx_load_meta(ctx, CB_SRC_LABEL);
+	int ret;
+
+	ret = lb6_vip_echo_reply(ctx);
+	if (IS_ERR(ret))
+		return send_drop_notify_error(ctx, src_sec_identity, ret,
+					      METRIC_INGRESS);
+	return ret;
+}
+#endif /* !SKIP_NODEPORT_PROGS */
+
+/* Returns true for an ICMPv6 echo request from the network to a VIP that has
+ * a wildcard service entry, which the LB answers itself instead of passing it
+ * to the stack (where it would be routed back out, see GH-14118).
+ */
+static __always_inline bool
+nodeport_lb6_is_vip_echo_request(struct __ctx_buff *ctx,
+				 const struct ipv6hdr *ip6,
+				 fraginfo_t fraginfo, int l4_off)
+{
+	__u8 type;
+
+	if (!is_defined(IS_BPF_HOST) || !CONFIG(enable_lb_vip_echo_reply))
+		return false;
+
+	if (ip6->nexthdr != IPPROTO_ICMPV6 || ipfrag_is_fragment(fraginfo))
+		return false;
+
+	if (icmp6_load_type(ctx, l4_off, &type) < 0 ||
+	    type != ICMPV6_ECHO_REQUEST)
+		return false;
+
+	return lb6_vip_has_wildcard((const union v6addr *)&ip6->daddr);
+}
+
 static __always_inline int nodeport_svc_lb6(struct __ctx_buff *ctx,
 					    struct ipv6_ct_tuple *tuple,
 					    const struct lb6_service *svc,
@@ -1414,8 +1505,15 @@ static __always_inline int nodeport_svc_lb6(struct __ctx_buff *ctx,
 	 * should drop the traffic to avoid it being punted back to
 	 * the network and re-delivered to us in a loop.
 	 */
-	if (lb6_key_is_wildcard(key))
+	if (lb6_key_is_wildcard(key)) {
+		if (CONFIG(enable_lb_vip_unmatched_reject)) {
+			edt_set_aggregate(ctx, 0);
+			ctx_store_meta(ctx, CB_SRC_LABEL, src_sec_identity);
+			return tail_call_internal(ctx, CILIUM_CALL_IPV6_NO_SERVICE,
+						  ext_err);
+		}
 		return DROP_NO_SERVICE;
+	}
 
 	if (!lb6_src_range_ok(svc, (union v6addr *)&ip6->saddr))
 		return DROP_NOT_IN_SRC_RANGE;
@@ -1583,6 +1681,14 @@ static __always_inline int nodeport_lb6(struct __ctx_buff *ctx,
 	ret = lb6_extract_tuple(ctx, ip6, fraginfo, l4_off, &tuple);
 	if (IS_ERR(ret)) {
 		if (ret == DROP_UNSUPP_SERVICE_PROTO) {
+			if (nodeport_lb6_is_vip_echo_request(ctx, ip6, fraginfo,
+							     l4_off)) {
+				edt_set_aggregate(ctx, 0);
+				ctx_store_meta(ctx, CB_SRC_LABEL, src_sec_identity);
+				return tail_call_internal(ctx,
+							  CILIUM_CALL_IPV6_LB_VIP_ECHO_REPLY,
+							  ext_err);
+			}
 			is_svc_proto = false;
 			goto skip_service_lookup;
 		}
@@ -2782,6 +2888,95 @@ drop_err:
 }
 #endif /* !SKIP_NODEPORT_PROGS */
 
+/* IPv4 variant of lb6_vip_echo_reply(). Swapping the addresses changes neither
+ * the IPv4 header checksum nor the ICMP checksum (which has no pseudo-header),
+ * so only the TTL and type changes need checksum updates.
+ */
+static __always_inline int lb4_vip_echo_reply(struct __ctx_buff *ctx)
+{
+	const int l3_csum_off = ETH_HLEN + offsetof(struct iphdr, check);
+	__be16 ttl_from, ttl_to, type_from, type_to;
+	void *data, *data_end;
+	struct icmphdr *icmp;
+	struct iphdr *ip4;
+	int l4_csum_off;
+	__be32 tmp;
+
+	if (!revalidate_data(ctx, &data, &data_end, &ip4))
+		return DROP_INVALID;
+
+	l4_csum_off = ETH_HLEN + ipv4_hdrlen(ip4) + offsetof(struct icmphdr, checksum);
+	icmp = (void *)ip4 + ipv4_hdrlen(ip4);
+	if ((void *)icmp + sizeof(*icmp) > data_end)
+		return DROP_INVALID;
+
+	if (ip4->protocol != IPPROTO_ICMP || icmp->type != ICMP_ECHO)
+		return DROP_INVALID;
+
+	tmp = ip4->saddr;
+	ip4->saddr = ip4->daddr;
+	ip4->daddr = tmp;
+
+	/* ttl and protocol share a 16-bit checksum word. */
+	ttl_from = *(__be16 *)&ip4->ttl;
+	ip4->ttl = IPDEFTTL;
+	ttl_to = *(__be16 *)&ip4->ttl;
+
+	/* type and code share a 16-bit checksum word. */
+	type_from = *(__be16 *)icmp;
+	icmp->type = ICMP_ECHOREPLY;
+	type_to = *(__be16 *)icmp;
+
+	if (!THIS_IS_L3_DEV) {
+		if (data + sizeof(struct ethhdr) > data_end)
+			return DROP_INVALID;
+		eth_flip_addrs((struct ethhdr *)data);
+	}
+
+	if (l3_csum_replace(ctx, l3_csum_off, ttl_from, ttl_to, sizeof(ttl_to)) < 0)
+		return DROP_CSUM_L3;
+	if (l4_csum_replace(ctx, l4_csum_off, type_from, type_to, sizeof(type_to)) < 0)
+		return DROP_CSUM_L4;
+
+	cilium_dbg_capture(ctx, DBG_CAPTURE_DELIVERY, ctx_get_ifindex(ctx));
+	return redirect_self(ctx);
+}
+
+#ifndef SKIP_NODEPORT_PROGS
+__declare_tail(CILIUM_CALL_IPV4_LB_VIP_ECHO_REPLY)
+int tail_lb_vip_echo_reply_ipv4(struct __ctx_buff *ctx)
+{
+	__u32 src_sec_identity = ctx_load_meta(ctx, CB_SRC_LABEL);
+	int ret;
+
+	ret = lb4_vip_echo_reply(ctx);
+	if (IS_ERR(ret))
+		return send_drop_notify_error(ctx, src_sec_identity, ret,
+					      METRIC_INGRESS);
+	return ret;
+}
+#endif /* !SKIP_NODEPORT_PROGS */
+
+/* See nodeport_lb6_is_vip_echo_request(). */
+static __always_inline bool
+nodeport_lb4_is_vip_echo_request(struct __ctx_buff *ctx,
+				 const struct iphdr *ip4,
+				 fraginfo_t fraginfo, int l4_off)
+{
+	__u8 type;
+
+	if (!is_defined(IS_BPF_HOST) || !CONFIG(enable_lb_vip_echo_reply))
+		return false;
+
+	if (ip4->protocol != IPPROTO_ICMP || ipfrag_is_fragment(fraginfo))
+		return false;
+
+	if (icmp_load_type(ctx, l4_off, &type) < 0 || type != ICMP_ECHO)
+		return false;
+
+	return lb4_vip_has_wildcard(ip4->daddr);
+}
+
 static __always_inline int nodeport_svc_lb4(struct __ctx_buff *ctx,
 					    struct ipv4_ct_tuple *tuple,
 					    const struct lb4_service *svc,
@@ -2807,8 +3002,16 @@ static __always_inline int nodeport_svc_lb4(struct __ctx_buff *ctx,
 	 * should drop the traffic to avoid it being punted back to
 	 * the network and re-delivered to us in a loop.
 	 */
-	if (lb4_key_is_wildcard(key))
+	if (lb4_key_is_wildcard(key)) {
+		if (CONFIG(enable_lb_vip_unmatched_reject)) {
+			/* Packet is TX'ed back out, avoid EDT false-positives: */
+			edt_set_aggregate(ctx, 0);
+			ctx_store_meta(ctx, CB_SRC_LABEL, src_sec_identity);
+			return tail_call_internal(ctx, CILIUM_CALL_IPV4_NO_SERVICE,
+						  ext_err);
+		}
 		return DROP_NO_SERVICE;
+	}
 
 	if (!lb4_src_range_ok(svc, ip4->saddr))
 		return DROP_NOT_IN_SRC_RANGE;
@@ -3011,6 +3214,14 @@ static __always_inline int nodeport_lb4(struct __ctx_buff *ctx,
 	ret = lb4_extract_tuple(ctx, ip4, fraginfo, l4_off, &tuple);
 	if (IS_ERR(ret)) {
 		if (ret == DROP_UNSUPP_SERVICE_PROTO) {
+			if (nodeport_lb4_is_vip_echo_request(ctx, ip4, fraginfo,
+							     l4_off)) {
+				edt_set_aggregate(ctx, 0);
+				ctx_store_meta(ctx, CB_SRC_LABEL, src_sec_identity);
+				return tail_call_internal(ctx,
+							  CILIUM_CALL_IPV4_LB_VIP_ECHO_REPLY,
+							  ext_err);
+			}
 			is_svc_proto = false;
 			goto skip_service_lookup;
 		}

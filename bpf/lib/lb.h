@@ -1047,6 +1047,23 @@ lb6_lookup_service(struct lb6_key *key, const bool east_west)
 	return __lb6_lookup_service(key);
 }
 
+/* lb6_vip_has_wildcard - see lb4_vip_has_wildcard. */
+static __always_inline bool
+lb6_vip_has_wildcard(const union v6addr *addr)
+{
+	struct lb6_key key = {
+		.dport = LB_SVC_WILDCARD_DPORT,
+		.proto = LB_SVC_WILDCARD_PROTO,
+		.scope = LB_LOOKUP_SCOPE_EXT,
+	};
+
+	if (!is_defined(ENABLE_IPV6))
+		return false;
+
+	ipv6_addr_copy(&key.address, addr);
+	return !!__lb6_lookup_service(&key);
+}
+
 /* lb6_lookup_wildcard_service - see lb4_lookup_wildcard_service. */
 static __always_inline const struct lb6_service *
 lb6_lookup_wildcard_service(struct lb6_key *key)
@@ -1841,6 +1858,26 @@ lb4_lookup_service(struct lb4_key *key, const bool east_west)
 
 	key->scope = LB_LOOKUP_SCOPE_INT;
 	return __lb4_lookup_service(key);
+}
+
+/* lb4_vip_has_wildcard - Check whether @addr is a service VIP that the agent
+ * has programmed a wildcard (port 0, IPPROTO_ANY) entry for. The agent only
+ * does that for VIPs that are fully virtual and managed by Cilium (e.g. LB-IPAM
+ * LoadBalancer IPs), never for node addresses. Callers use it to decide that
+ * traffic which matches no service frontend must be handled here instead of
+ * being passed to the stack, which would route it back to the network.
+ */
+static __always_inline bool
+lb4_vip_has_wildcard(__be32 addr)
+{
+	struct lb4_key key = {
+		.address = addr,
+		.dport = LB_SVC_WILDCARD_DPORT,
+		.proto = LB_SVC_WILDCARD_PROTO,
+		.scope = LB_LOOKUP_SCOPE_EXT,
+	};
+
+	return !!__lb4_lookup_service(&key);
 }
 
 /* lb4_lookup_wildcard_service - Wildcard service lookup for NodePort and HostPort.
